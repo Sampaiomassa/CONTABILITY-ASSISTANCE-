@@ -488,6 +488,21 @@ tr:hover td{background:rgba(255,255,255,.02)}
           <input type="file" id="xl-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="previewPlanilha(this)"/>
         </div>
 
+        <div style="display:flex;align-items:center;gap:10px;margin:2px 0">
+          <div style="flex:1;height:1px;background:var(--border)"></div>
+          <span style="font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.07em">ou</span>
+          <div style="flex:1;height:1px;background:var(--border)"></div>
+        </div>
+
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px;display:flex;flex-direction:column;gap:8px">
+          <div style="font-weight:700;font-size:13px">🔗 Importar direto do Google Sheets</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input class="fi" id="gs-link" placeholder="Cole o link da planilha do Google Sheets" style="flex:1;min-width:220px"/>
+            <button class="btn btn-gn btn-sm" onclick="importarGoogleSheets()">📥 Importar</button>
+          </div>
+          <div style="font-size:10.5px;color:var(--dim);line-height:1.5">⚠️ Exige internet e que a planilha esteja compartilhada como <strong>"Qualquer pessoa com o link pode visualizar"</strong> — enquanto assim, qualquer pessoa com o link consegue abrir a planilha, mesmo sem ser dessa contabilidade. Se ela tiver dados sensíveis de clientes, prefira exportar como .xlsx/.csv (acima) e importar o arquivo, que não exige deixar a planilha pública.</div>
+        </div>
+
         <div id="xl-status" class="status s-info" style="display:none"></div>
 
         <div style="background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:14px">
@@ -893,8 +908,8 @@ function exportarDossie(){
   const id=Number(document.getElementById('modal-cli').dataset.cliId);
   const c=clientes.find(x=>x.id===id);
   if(!c){alert('Cliente nao encontrado.');return;}
+  if(!window.jspdf){alert('Biblioteca jsPDF nao carregada.');return;}
   const { jsPDF }=window.jspdf;
-  if(!jsPDF){alert('Biblioteca jsPDF nao carregada.');return;}
   const doc=new jsPDF({unit:'mm',format:'a4'});
   doc.setFillColor(234,88,12);doc.rect(0,0,210,26,'F');
   doc.setTextColor(255,255,255);doc.setFontSize(15);doc.setFont('helvetica','bold');
@@ -1405,8 +1420,8 @@ function exportarPDF(){window.print();}
 
 // ── LEVANTAMENTO: Exportar PDF ──────────────────────────────────────────────
 function exportarLevantamentoPDF(){
+  if(!window.jspdf){ alert('Biblioteca jsPDF não carregada.'); return; }
   const { jsPDF } = window.jspdf;
-  if(!jsPDF){ alert('Biblioteca jsPDF não carregada.'); return; }
 
   const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
   const linhas = coletarLinhasDivida();
@@ -1458,6 +1473,7 @@ function exportarLevantamentoPDF(){
 
 // ── LEVANTAMENTO: Exportar Excel ────────────────────────────────────────────
 function exportarLevantamentoExcel(){
+  if(typeof XLSX==='undefined'){ alert('Biblioteca Excel não carregada.'); return; }
   const linhas = coletarLinhasDivida();
   const total  = document.getElementById('tot-div').textContent.trim();
   const dataHoje = new Date().toLocaleDateString('pt-BR');
@@ -1511,6 +1527,35 @@ let acessosImport=[];
 function handleXLDrop(e){const f=e.dataTransfer.files[0];if(f)processarXL(f);}
 function previewPlanilha(input){const f=input.files[0];if(f)processarXL(f);}
 
+// Parser simples de texto CSV (usado tanto no upload de arquivo .csv quanto na importação via Google Sheets)
+function parseCSVTexto(txt){
+  const lines=txt.split(/\r?\n/).filter(l=>l.trim());
+  if(!lines.length) return [];
+  const sep=lines[0].includes(';')?';':',';
+  const hdrs=lines[0].split(sep).map(h=>h.replace(/^"|"$/g,'').trim());
+  return lines.slice(1).filter(l=>l.trim()).map(l=>{
+    const o={};l.split(sep).map((v,i)=>o[hdrs[i]]=(v||'').replace(/^"|"$/g,'').trim());return o;
+  });
+}
+
+// Etapa comum após rawImport já estar preenchido (vindo de arquivo local ou do Google Sheets):
+// isola colunas de acesso/credencial e monta a pré-visualização.
+function finalizarImportacaoPlanilha(nomeOrigem){
+  resetColMap();
+  if(!rawImport.length){xlStatus('❌ Nenhum dado encontrado.','err');return;}
+  const colsAcesso = colunasSenha(rawImport);
+  const extraido = extrairEremoverAcessos(rawImport, colsAcesso);
+  rawImport = extraido.limpo;
+  acessosImport = extraido.acessos;
+  resetColMap();
+  const hdrs=Object.keys(rawImport[0]);
+  document.getElementById('xl-head').innerHTML='<tr>'+hdrs.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr>';
+  document.getElementById('xl-body').innerHTML=rawImport.slice(0,5).map(r=>'<tr>'+hdrs.map(h=>'<td>'+esc(String(r[h]))+'</td>').join('')+'</tr>').join('');
+  document.getElementById('xl-prev-title').textContent=nomeOrigem+' — '+rawImport.length+' registros (mostrando 5)';
+  document.getElementById('xl-preview').style.display='block';
+  xlStatus('✅ '+rawImport.length+' registros lidos.'+(colsAcesso.length?' 🔒 '+colsAcesso.length+' coluna(s) de acesso/credencial identificada(s) — serao importadas de forma protegida (mascaradas, nunca enviadas a IA ou exportacoes).':'')+' Confirme abaixo.','ok');
+}
+
 function processarXL(file){
   ultimoNomeArquivo = file.name;
   const MAX=50*1024*1024;
@@ -1522,12 +1567,7 @@ function processarXL(file){
     try{
       if(ext==='csv'){
         const txt=new TextDecoder('utf-8').decode(new Uint8Array(e.target.result));
-        const lines=txt.split(/\r?\n/).filter(l=>l.trim());
-        const sep=lines[0].includes(';')?';':',';
-        const hdrs=lines[0].split(sep).map(h=>h.replace(/^"|"$/g,'').trim());
-        rawImport=lines.slice(1).filter(l=>l.trim()).map(l=>{
-          const o={};l.split(sep).map((v,i)=>o[hdrs[i]]=(v||'').replace(/^"|"$/g,'').trim());return o;
-        });
+        rawImport=parseCSVTexto(txt);
       }else{
         if(typeof XLSX==='undefined'){xlStatus('❌ Biblioteca XLSX não disponível.','err');return;}
         // Opções que contornam "Bad compressed size: 0 != N"
@@ -1540,24 +1580,57 @@ function processarXL(file){
           dense:false
         });
         rawImport=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
-        resetColMap();
       }
-      resetColMap();
       if(!rawImport.length){xlStatus('❌ Arquivo vazio ou sem dados.','err');return;}
-      const colsAcesso = colunasSenha(rawImport);
-      const extraido = extrairEremoverAcessos(rawImport, colsAcesso);
-      rawImport = extraido.limpo;
-      acessosImport = extraido.acessos;
-      resetColMap();
-      const hdrs=Object.keys(rawImport[0]);
-      document.getElementById('xl-head').innerHTML='<tr>'+hdrs.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr>';
-      document.getElementById('xl-body').innerHTML=rawImport.slice(0,5).map(r=>'<tr>'+hdrs.map(h=>'<td>'+esc(String(r[h]))+'</td>').join('')+'</tr>').join('');
-      document.getElementById('xl-prev-title').textContent=file.name+' — '+rawImport.length+' registros (mostrando 5)';
-      document.getElementById('xl-preview').style.display='block';
-      xlStatus('✅ '+rawImport.length+' registros lidos.'+(colsAcesso.length?' 🔒 '+colsAcesso.length+' coluna(s) de acesso/credencial identificada(s) — serao importadas de forma protegida (mascaradas, nunca enviadas a IA ou exportacoes).':'')+' Confirme abaixo.','ok');
+      finalizarImportacaoPlanilha(file.name);
     }catch(err){xlStatus('❌ Erro: '+err.message,'err');}
   };
   reader.readAsArrayBuffer(file);
+}
+
+// Extrai {id, gid} de uma URL de planilha do Google Sheets. Retorna null se não reconhecer o link.
+function extrairIdGoogleSheet(url){
+  const m = String(url||'').match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if(!m) return null;
+  const gidMatch = String(url).match(/[?#&]gid=(\d+)/);
+  return { id: m[1], gid: gidMatch ? gidMatch[1] : null };
+}
+
+async function importarGoogleSheets(){
+  const link = document.getElementById('gs-link').value.trim();
+  if(!link){ xlStatus('❌ Cole o link da planilha do Google Sheets.','err'); return; }
+  const ref = extrairIdGoogleSheet(link);
+  if(!ref){ xlStatus('❌ Link não reconhecido. Copie o link da planilha a partir da barra de endereço do Google Sheets.','err'); return; }
+
+  xlStatus('⏳ Conectando ao Google Sheets...','info');
+  const gidParam = ref.gid ? ('&gid='+ref.gid) : '';
+  // Endpoint gviz: aceita CORS de qualquer origem para planilhas publicas ("qualquer pessoa com o link")
+  const urls = [
+    'https://docs.google.com/spreadsheets/d/'+ref.id+'/gviz/tq?tqx=out:csv'+gidParam,
+    'https://docs.google.com/spreadsheets/d/'+ref.id+'/export?format=csv'+gidParam
+  ];
+  let txt = null, ultimoErro = null;
+  for(const u of urls){
+    try{
+      const resp = await fetch(u);
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      const corpo = await resp.text();
+      if(/^\s*<(!DOCTYPE|html)/i.test(corpo)) throw new Error('resposta inesperada (provavelmente a planilha não está pública)');
+      txt = corpo;
+      break;
+    }catch(err){ ultimoErro = err; }
+  }
+  if(txt===null){
+    xlStatus('❌ Não foi possível importar. Verifique sua conexão com a internet e se a planilha está compartilhada como "Qualquer pessoa com o link pode visualizar". Alternativa: baixe a planilha como .xlsx/.csv e importe o arquivo acima.','err');
+    console.error('Falha ao importar Google Sheets:', ultimoErro);
+    return;
+  }
+  try{
+    rawImport = parseCSVTexto(txt);
+    if(!rawImport.length){ xlStatus('❌ A planilha foi encontrada, mas está vazia.','err'); return; }
+    ultimoNomeArquivo = 'Planilha do Google Sheets';
+    finalizarImportacaoPlanilha('Google Sheets');
+  }catch(err){ xlStatus('❌ Erro ao interpretar os dados: '+err.message,'err'); }
 }
 
 function xlStatus(msg,tipo){
