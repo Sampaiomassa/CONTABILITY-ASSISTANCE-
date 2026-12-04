@@ -299,8 +299,11 @@ tr:hover td{background:rgba(255,255,255,.02)}
               <button class="btn btn-ghost btn-xs" onclick="exportarClientesCSV()">↓ CSV</button>
             </div>
           </div>
-          <div class="card-body tight" id="cli-list">
-            <div class="empty">Nenhum cliente salvo ainda.</div>
+          <div class="card-body tight" id="cli-list-wrap">
+            <input class="fi" id="cli-busca" placeholder="🔍 Buscar por nome, CPF, CNPJ ou WhatsApp..." oninput="renderClientes()" style="margin-bottom:10px"/>
+            <div id="cli-list">
+              <div class="empty">Nenhum cliente salvo ainda.</div>
+            </div>
           </div>
         </div>
       </div>
@@ -420,9 +423,17 @@ tr:hover td{background:rgba(255,255,255,.02)}
           </div>
         </div>
 
+        <div id="lembretes-card" class="card" style="display:none">
+          <div class="card-head">
+            <div class="card-title or">⏰ Lembretes de Vencimento</div>
+            <span id="lembretes-count" class="badge badge-am"></span>
+          </div>
+          <div class="card-body tight" id="lembretes-list" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
+
         <div class="tbl-wrap">
           <table>
-            <thead><tr><th>Cliente</th><th>Tributo</th><th>Data</th><th>Valor</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th>Cliente</th><th>Tributo</th><th>Competência</th><th>Vencimento</th><th>Valor</th><th>Status</th><th></th></tr></thead>
             <tbody id="div-body">
             </tbody>
           </table>
@@ -432,6 +443,7 @@ tr:hover td{background:rgba(255,255,255,.02)}
           <select class="fi" id="nv-cli" style="flex:1.4;min-width:140px"><option value="">Cliente (opcional)</option></select>
           <input class="fi" id="nv-tri" placeholder="Tributo" style="flex:1.4;min-width:120px"/>
           <input class="fi" id="nv-dt"  placeholder="Competência (MM/AAAA)" style="flex:1;min-width:110px"/>
+          <input class="fi" type="date" id="nv-venc" title="Data de vencimento" style="flex:1;min-width:140px"/>
           <input class="fi" id="nv-val" placeholder="Valor (R$)" style="flex:1;min-width:110px"/>
           <select class="fi" id="nv-status" style="flex:1;min-width:150px">
             <option value="aberta">Aberta</option>
@@ -686,6 +698,19 @@ Importe sua planilha na aba Planilha e pergunte aqui!</div>
   </div>
 </div>
 
+<!-- MODAL APROVAÇÃO DE ITENS LIDOS AUTOMATICAMENTE -->
+<div class="modal-bg" id="modal-aprovar">
+  <div class="modal" style="max-width:640px">
+    <h3 style="font-size:15px;font-weight:700;margin-bottom:6px;color:var(--orm)">🔎 Revisar itens identificados — <span id="aprovar-origem"></span></h3>
+    <div style="font-size:11px;color:var(--dim);margin-bottom:14px">A leitura automática pode errar. Confira cliente, tributo e valor antes de confirmar cada item — nada entra na lista de guias sem essa confirmação.</div>
+    <div id="aprovar-lista" style="display:flex;flex-direction:column;gap:10px;max-height:55vh;overflow-y:auto"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <button class="btn btn-ghost btn-sm" onclick="fecharAprovacao()">Fechar</button>
+      <button class="btn btn-gn" onclick="confirmarTodosAprovacao()">✓ Confirmar todos</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // TABS
 function setTab(id) {
@@ -760,16 +785,27 @@ function popularSelectClientes(){
 function renderClientes(){
   const el=document.getElementById('cli-list');
   document.getElementById('cli-count').textContent=clientes.length+' cliente'+(clientes.length!==1?'s':'');
-  if(!clientes.length){el.innerHTML='<div class="empty">Nenhum cliente salvo ainda.</div>';}
-  else el.innerHTML=clientes.slice(0,10).map((c,i)=>`
+  const buscaEl=document.getElementById('cli-busca');
+  const busca=buscaEl?norm(buscaEl.value):'';
+  if(!clientes.length){el.innerHTML='<div class="empty">Nenhum cliente salvo ainda.</div>';popularSelectClientes();return;}
+  let lista=clientes;
+  if(busca){
+    lista=clientes.filter(c=>norm(c.nome).includes(busca)||norm(c.cpf).includes(busca)||norm(c.cnpj).includes(busca)||norm(c.whatsapp).includes(busca));
+  }
+  if(busca&&!lista.length){el.innerHTML='<div class="empty">Nenhum cliente encontrado para essa busca.</div>';popularSelectClientes();return;}
+  const exibidos=busca?lista:lista.slice(0,10);
+  el.innerHTML=exibidos.map((c)=>{
+    const i=clientes.indexOf(c);
+    return `
     <div class="cli-row">
       <div><div style="font-weight:600;font-size:13px">${esc(c.nome)}</div>
-      <div style="font-size:10px;color:var(--dim)">${c.cnpj||c.cpf||'—'}${c.regime?' · '+esc(c.regime):''}</div></div>
+      <div style="font-size:10px;color:var(--dim)">${c.cnpj||c.cpf||'—'}${c.regime?' · '+esc(c.regime):''}${c.whatsapp?' · '+esc(c.whatsapp):''}</div></div>
       <div style="display:flex;gap:5px">
         <button class="btn btn-ghost btn-xs" onclick="verCliente(${i})">👁</button>
         <button class="btn btn-rd btn-xs" onclick="remCliente(${i})">✕</button>
       </div>
-    </div>`).join('')+(clientes.length>10?`<div style="font-size:11px;color:var(--dim);text-align:center;padding:8px">+${clientes.length-10} mais...</div>`:'');
+    </div>`;
+  }).join('')+(!busca&&lista.length>10?`<div style="font-size:11px;color:var(--dim);text-align:center;padding:8px">+${lista.length-10} mais... (use a busca acima)</div>`:'');
   popularSelectClientes();
 }
 
@@ -955,6 +991,7 @@ function addDivida(){
   const cliId=document.getElementById('nv-cli').value;
   const t=document.getElementById('nv-tri').value.trim();
   const d=document.getElementById('nv-dt').value.trim();
+  const venc=document.getElementById('nv-venc').value;
   const v=document.getElementById('nv-val').value.trim();
   const status=document.getElementById('nv-status').value;
   if(!t||!v){alert('Preencha Tributo e Valor.');return;}
@@ -962,10 +999,10 @@ function addDivida(){
   const cli=clientes.find(c=>c.id===Number(cliId));
   dividas.unshift({
     id:Date.now(), clienteId: cliId?Number(cliId):null, clienteNome: cli?cli.nome:'Nao vinculado',
-    tributo:t, data:d||'—', valor:valorNum, status, dt:new Date().toLocaleDateString('pt-BR')
+    tributo:t, data:d||'—', vencimento:venc||null, valor:valorNum, status, dt:new Date().toLocaleDateString('pt-BR')
   });
   salvarDividas();renderDividas();
-  document.getElementById('nv-tri').value='';document.getElementById('nv-dt').value='';document.getElementById('nv-val').value='';
+  document.getElementById('nv-tri').value='';document.getElementById('nv-dt').value='';document.getElementById('nv-venc').value='';document.getElementById('nv-val').value='';
 }
 function remDivida(id){
   dividas=dividas.filter(d=>d.id!==id);
@@ -974,16 +1011,21 @@ function remDivida(id){
 function salvarDividas(){ localStorage.setItem(nsKey('guias'), JSON.stringify(dividas)); }
 function mudarStatusDivida(id,status){
   const d=dividas.find(x=>x.id===id); if(!d) return;
-  d.status=status; salvarDividas();
+  d.status=status; salvarDividas(); renderLembretes();
+}
+function mudarVencimentoDivida(id,venc){
+  const d=dividas.find(x=>x.id===id); if(!d) return;
+  d.vencimento=venc||null; salvarDividas(); renderLembretes();
 }
 function renderDividas(){
   const tbody=document.getElementById('div-body');
-  if(!dividas.length){ tbody.innerHTML='<tr><td colspan="6"><div class="empty">Nenhuma guia/debito registrado ainda.</div></td></tr>'; recalcDiv(); return; }
+  if(!dividas.length){ tbody.innerHTML='<tr><td colspan="7"><div class="empty">Nenhuma guia/debito registrado ainda.</div></td></tr>'; recalcDiv(); renderLembretes(); return; }
   tbody.innerHTML=dividas.map(d=>`
     <tr>
       <td>${esc(d.clienteNome||'Nao vinculado')}</td>
       <td>${esc(d.tributo)}</td>
       <td>${esc(d.data||'—')}</td>
+      <td><input type="date" class="fi" style="padding:3px 4px;font-size:11px" value="${esc(d.vencimento||'')}" onchange="mudarVencimentoDivida(${d.id},this.value)"/></td>
       <td>R$ ${Number(d.valor||0).toLocaleString('pt-BR',{minimumFractionDigits:2})}</td>
       <td><select class="fi" style="padding:3px 6px;font-size:11px" onchange="mudarStatusDivida(${d.id},this.value)">
         ${Object.keys(STATUS_BADGE).map(s=>`<option value="${s}" ${s===d.status?'selected':''}>${statusLabel(s)}</option>`).join('')}
@@ -991,6 +1033,43 @@ function renderDividas(){
       <td><button class="btn btn-ghost btn-xs" onclick="remDivida(${d.id})">✕</button></td>
     </tr>`).join('');
   recalcDiv();
+  renderLembretes();
+}
+
+// LEMBRETES AUTOMATICOS DE VENCIMENTO
+function diasAteVencimento(dataISO){
+  const hoje=new Date(); hoje.setHours(0,0,0,0);
+  const d=new Date(dataISO+'T00:00:00');
+  return Math.round((d-hoje)/86400000);
+}
+function renderLembretes(){
+  const card=document.getElementById('lembretes-card');
+  const lista=document.getElementById('lembretes-list');
+  const contagem=document.getElementById('lembretes-count');
+  if(!card)return;
+  const relevantes=dividas
+    .filter(d=>d.vencimento&&!['paga','conferida'].includes(d.status))
+    .map(d=>({...d,dias:diasAteVencimento(d.vencimento)}))
+    .filter(d=>d.dias<=7)
+    .sort((a,b)=>a.dias-b.dias);
+  if(!relevantes.length){card.style.display='none';return;}
+  card.style.display='block';
+  contagem.textContent=relevantes.length;
+  lista.innerHTML=relevantes.map(d=>{
+    const label=d.dias<0?`Venceu ha ${-d.dias} dia(s)`:d.dias===0?'Vence hoje':`Vence em ${d.dias} dia(s)`;
+    const urg=d.dias<0?'urg-alta':d.dias<=2?'urg-media':'urg-baixa';
+    const cli=clientes.find(c=>c.id===d.clienteId);
+    const msg='Ola! Passando para lembrar que o tributo '+d.tributo+' tem vencimento proximo. Qualquer duvida, estamos a disposicao.';
+    return `<div class="pend-row ${urg}">
+      <div>
+        <div style="font-weight:700">${esc(d.tributo)} - ${esc(d.clienteNome||'Nao vinculado')}</div>
+        <div style="color:var(--dim);margin-top:2px">R$ ${Number(d.valor||0).toLocaleString('pt-BR',{minimumFractionDigits:2})} - ${esc(label)}</div>
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0">
+        ${cli&&cli.whatsapp?`<button class="btn btn-gn btn-xs" onclick="abrirWhatsapp('${cli.whatsapp.replace(/'/g,"\\'")}','${msg.replace(/'/g,"\\'")}')">Lembrar no WhatsApp</button>`:''}
+      </div>
+    </div>`;
+  }).join('');
 }
 function recalcDiv(){
   const total=dividas.reduce((s,d)=>s+(Number(d.valor)||0),0);
@@ -1135,10 +1214,13 @@ function levParsearTexto(texto){
   return itens;
 }
 
-// Adiciona itens na lista de guias/dívidas
+// Itens lidos automaticamente aguardam revisão antes de virar guia confirmada
+let itensParaAprovar=[];
+const STATUS_SUGERIDO_MAP={'Em atraso':'vencida','A vencer':'aberta','Em aberto':'aberta'};
+
 function levAdicionarItens(itens, nomeArq){
+  levSetLoading(false);
   if(!itens.length){
-    levSetLoading(false);
     const zone = document.getElementById('lev-drop-content');
     const orig = zone.innerHTML;
     zone.innerHTML = `<div style="font-size:26px">⚠️</div>
@@ -1149,25 +1231,85 @@ function levAdicionarItens(itens, nomeArq){
   }
 
   const cliSel = document.getElementById('nv-cli');
-  const cli = cliSel ? clientes.find(c=>c.id===Number(cliSel.value)) : null;
-  const statusMap = {'Em atraso':'vencida','A vencer':'aberta','Em aberto':'aberta'};
-  itens.forEach((item,idx) => {
-    const valorNum = parseFloat(String(item.valor||'').replace(/[^\d,]/g,'').replace(',','.')) || 0;
-    dividas.unshift({
-      id: Date.now()+idx, clienteId: cli?cli.id:null, clienteNome: cli?cli.nome:'Nao vinculado',
-      tributo: item.tributo||'—', data: item.data||'—', valor: valorNum,
-      status: statusMap[item.status]||'aberta', dt:new Date().toLocaleDateString('pt-BR')
-    });
-  });
-  salvarDividas();
-  renderDividas();
-  levSetLoading(false);
+  const cliIdPadrao = cliSel && cliSel.value ? Number(cliSel.value) : null;
+  abrirAprovacao(itens, nomeArq, cliIdPadrao);
 
   const zone = document.getElementById('lev-drop-content');
   const orig = zone.innerHTML;
-  zone.innerHTML = `<div style="font-size:26px">✅</div>
-    <div style="font-weight:700;font-size:13px;color:var(--gn)">${itens.length} item(s) de "${nomeArq}" adicionado(s)!</div>`;
-  setTimeout(() => { zone.innerHTML = orig; }, 3000);
+  zone.innerHTML = `<div style="font-size:26px">🔎</div>
+    <div style="font-weight:700;font-size:13px;color:var(--gn)">${itens.length} item(s) identificado(s) em "${nomeArq}" — revise e confirme na tela que abriu</div>`;
+  setTimeout(() => { zone.innerHTML = orig; }, 4000);
+}
+
+function abrirAprovacao(itens, nomeArq, clienteIdPadrao){
+  itensParaAprovar=itens.map((item,idx)=>({
+    tempId:'tmp_'+Date.now()+'_'+idx,
+    tributo:item.tributo||'—',
+    data:item.data||'—',
+    valorTexto:item.valor||'',
+    statusSugerido:STATUS_SUGERIDO_MAP[item.status]||'aberta',
+    clienteId:clienteIdPadrao||null
+  }));
+  document.getElementById('aprovar-origem').textContent=nomeArq;
+  renderAprovacao();
+  document.getElementById('modal-aprovar').classList.add('open');
+}
+
+function renderAprovacao(){
+  const el=document.getElementById('aprovar-lista');
+  if(!itensParaAprovar.length){ el.innerHTML='<div class="empty">Nenhum item restante nesta leitura.</div>'; return; }
+  const opts=clientes.map(c=>`<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+  el.innerHTML=itensParaAprovar.map(it=>`
+    <div class="card" style="padding:10px">
+      <div style="display:flex;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+        <input class="fi" style="flex:1.4;min-width:120px" value="${esc(it.tributo)}" oninput="atualizarItemAprovacao('${it.tempId}','tributo',this.value)" placeholder="Tributo"/>
+        <input class="fi" style="flex:1;min-width:100px" value="${esc(it.data)}" placeholder="Competência" oninput="atualizarItemAprovacao('${it.tempId}','data',this.value)"/>
+        <input class="fi" style="flex:1;min-width:100px" value="${esc(it.valorTexto)}" placeholder="Valor" oninput="atualizarItemAprovacao('${it.tempId}','valorTexto',this.value)"/>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <select class="fi" style="flex:1;min-width:140px" onchange="atualizarItemAprovacao('${it.tempId}','clienteId',this.value?Number(this.value):null)">
+          <option value="">Não vinculado</option>
+          ${clientes.map(c=>`<option value="${c.id}" ${c.id===it.clienteId?'selected':''}>${esc(c.nome)}</option>`).join('')}
+        </select>
+        <span style="font-size:10px;color:var(--dim);white-space:nowrap">Status sugerido: ${esc(statusLabel(it.statusSugerido))}</span>
+        <button class="btn btn-gn btn-xs" onclick="confirmarItemAprovacao('${it.tempId}')">✓ Confirmar</button>
+        <button class="btn btn-rd btn-xs" onclick="descartarItemAprovacao('${it.tempId}')">✕ Descartar</button>
+      </div>
+    </div>`).join('');
+}
+
+function atualizarItemAprovacao(tempId,campo,valor){
+  const it=itensParaAprovar.find(x=>x.tempId===tempId); if(!it)return;
+  it[campo]=valor;
+}
+
+function confirmarItemAprovacao(tempId){
+  const it=itensParaAprovar.find(x=>x.tempId===tempId); if(!it)return;
+  const valorNum=parseFloat(String(it.valorTexto||'').replace(/[^\d,]/g,'').replace(',','.'))||0;
+  const cli=clientes.find(c=>c.id===it.clienteId);
+  dividas.unshift({
+    id:Date.now()+Math.random(), clienteId:cli?cli.id:null, clienteNome:cli?cli.nome:'Nao vinculado',
+    tributo:it.tributo||'—', data:it.data||'—', vencimento:null, valor:valorNum,
+    status:it.statusSugerido||'aberta', dt:new Date().toLocaleDateString('pt-BR')
+  });
+  salvarDividas(); renderDividas();
+  itensParaAprovar=itensParaAprovar.filter(x=>x.tempId!==tempId);
+  renderAprovacao();
+  if(!itensParaAprovar.length) fecharAprovacao();
+}
+
+function descartarItemAprovacao(tempId){
+  itensParaAprovar=itensParaAprovar.filter(x=>x.tempId!==tempId);
+  renderAprovacao();
+  if(!itensParaAprovar.length) fecharAprovacao();
+}
+
+function confirmarTodosAprovacao(){
+  [...itensParaAprovar].forEach(it=>confirmarItemAprovacao(it.tempId));
+}
+
+function fecharAprovacao(){
+  document.getElementById('modal-aprovar').classList.remove('open');
 }
 
 // Motor principal: OCR com Tesseract.js ou extração de PDF
@@ -1285,14 +1427,14 @@ function exportarLevantamentoPDF(){
   // Tabela
   doc.autoTable({
     startY: 34,
-    head: [['Cliente','Tributo','Data','Valor','Status']],
-    body: linhas.map(r => [r.cliente, r.tributo, r.data, r.valor, r.status]),
-    styles: { fontSize: 10, cellPadding: 4 },
+    head: [['Cliente','Tributo','Competência','Vencimento','Valor','Status']],
+    body: linhas.map(r => [r.cliente, r.tributo, r.data, r.vencimento, r.valor, r.status]),
+    styles: { fontSize: 9.5, cellPadding: 4 },
     headStyles: { fillColor: [234, 88, 12], textColor: 255, fontStyle:'bold' },
     alternateRowStyles: { fillColor: [255, 247, 237] },
     columnStyles: {
-      3: { halign: 'right' },
-      4: { halign: 'center' }
+      4: { halign: 'right' },
+      5: { halign: 'center' }
     },
     margin: { left: 14, right: 14 },
     tableLineColor: [229, 231, 235],
@@ -1325,10 +1467,10 @@ function exportarLevantamentoExcel(){
     ['Levantamento de Guias e Dividas'],
     ['Gerado em: ' + dataHoje],
     [],
-    ['Cliente','Tributo','Data','Valor','Status'],
-    ...linhas.map(r => [r.cliente, r.tributo, r.data, r.valor, r.status]),
+    ['Cliente','Tributo','Competência','Vencimento','Valor','Status'],
+    ...linhas.map(r => [r.cliente, r.tributo, r.data, r.vencimento, r.valor, r.status]),
     [],
-    ['','','','Total Estimado:', total],
+    ['','','','','Total Estimado:', total],
   ];
 
   const wb = XLSX.utils.book_new();
@@ -1336,13 +1478,13 @@ function exportarLevantamentoExcel(){
 
   // Larguras das colunas
   ws['!cols'] = [
-    { wch: 22 }, { wch: 26 }, { wch: 14 }, { wch: 16 }, { wch: 18 }
+    { wch: 22 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 18 }
   ];
 
-  // Mescla célula do título (A1:E1)
+  // Mescla célula do título (A1:F1)
   ws['!merges'] = [
-    { s:{r:0,c:0}, e:{r:0,c:4} },
-    { s:{r:1,c:0}, e:{r:1,c:4} },
+    { s:{r:0,c:0}, e:{r:0,c:5} },
+    { s:{r:1,c:0}, e:{r:1,c:5} },
   ];
 
   XLSX.utils.book_append_sheet(wb, ws, 'Levantamento');
@@ -1355,6 +1497,7 @@ function coletarLinhasDivida(){
     cliente: d.clienteNome||'Nao vinculado',
     tributo: d.tributo,
     data:    d.data||'—',
+    vencimento: d.vencimento ? d.vencimento.split('-').reverse().join('/') : '—',
     valor:   'R$ '+Number(d.valor||0).toLocaleString('pt-BR',{minimumFractionDigits:2}),
     status:  statusLabel(d.status),
   }));
@@ -2705,6 +2848,7 @@ async function inicializar() {
   document.getElementById('modal-edit').addEventListener('click',e=>{if(e.target===e.currentTarget)fecharModal();});
   document.getElementById('modal-cli').addEventListener('click',e=>{if(e.target===e.currentTarget)document.getElementById('modal-cli').classList.remove('open');});
   document.getElementById('modal-config').addEventListener('click',e=>{if(e.target===e.currentTarget)fecharConfig();});
+  document.getElementById('modal-aprovar').addEventListener('click',e=>{if(e.target===e.currentTarget)fecharAprovacao();});
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){fecharModal();document.getElementById('modal-cli').classList.remove('open');}});
 
   if(!contabilidades.length || !contabilidadeAtiva()){
