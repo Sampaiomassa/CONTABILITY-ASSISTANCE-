@@ -692,6 +692,25 @@ Importe sua planilha na aba Planilha e pergunte aqui!</div>
         <input type="file" id="backup-file" accept="application/json" style="display:none" onchange="if(this.files[0])importarBackup(this.files[0]);this.value='';"/>
       </div>
     </div>
+
+    <div style="border-top:1px solid var(--border);padding-top:14px;margin-top:14px">
+      <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px">📡 Rede do escritório (vários computadores)</div>
+      <div id="rede-sem-suporte" style="font-size:11px;color:var(--dim);display:none">Esse recurso só funciona na versão instalada no Windows (não nesta prévia de navegador).</div>
+      <div id="rede-config-area">
+        <div style="font-size:11px;color:var(--dim);margin-bottom:10px">Aponte este computador para uma pasta de rede compartilhada (a mesma usada hoje pra outros arquivos do escritório). Todo computador que apontar pra essa mesma pasta vê os mesmos clientes, pendências e guias — a atualização leva alguns segundos para aparecer nos outros PCs.</div>
+        <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;cursor:pointer">
+          <input type="checkbox" id="rede-ativo" onchange="toggleRedeAtivo(this.checked)"/>
+          <span style="font-size:12.5px">Usar pasta de rede compartilhada</span>
+        </label>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <input class="fi" id="rede-pasta" placeholder="Nenhuma pasta escolhida" readonly style="flex:1;opacity:.85"/>
+          <button class="btn btn-ghost btn-sm" onclick="escolherPastaRede()">📂 Escolher pasta...</button>
+        </div>
+        <input class="fi" id="rede-meu-nome" placeholder="Nome deste computador (opcional, ex: PC da Recepção)" style="margin-bottom:8px" oninput="salvarConfigRede()"/>
+        <div id="rede-status" class="status s-info" style="display:none"></div>
+        <div style="font-size:10.5px;color:var(--dim);margin-top:8px">⚠️ A pasta escolhida deve ser uma pasta de rede interna do escritório, com acesso restrito à equipe — ela passa a guardar dados de clientes (inclusive acessos protegidos). Nunca aponte para uma pasta sincronizada publicamente ou fora do controle do escritório.</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -761,6 +780,13 @@ function atualizarChecklist(){
 // CLIENTES
 let clientes=[], frases=[], pendencias=[], dividas=[], checklists={}, apikeys=[];
 
+// REDE DO ESCRITÓRIO (sincronização via pasta compartilhada)
+let redeConfig = { ativo:false, pasta:'', meuNome:'' };
+let redeUltimoAtualizadoEmConhecido = '';
+let redeUltimoMTimeConhecido = 0;
+let redeSyncTimer = null;
+let redePollTimer = null;
+
 function salvarCliente(){
   const nome=document.getElementById('c-nome').value.trim();
   if(!nome){alert('Preencha ao menos o nome.');return;}
@@ -782,6 +808,7 @@ function salvarClientes(){
   localStorage.setItem(nsKey('clientes'),JSON.stringify(clientes));
   const n=clientes.length;const hdr=document.getElementById('hdr-clientes');
   if(n>0){hdr.textContent=n+' cliente'+(n!==1?'s':'');hdr.style.display='inline-flex';}else hdr.style.display='none';
+  agendarSyncRede();
 }
 
 function limparCadastro(){
@@ -832,15 +859,16 @@ function itensChecklistPorRegime(regime){
   };
   return mapas[regime]||['Documentos do mes','Guias do mes','Comprovantes de pagamento'];
 }
+function salvarChecklists(){ localStorage.setItem(nsKey('checklists'),JSON.stringify(checklists)); agendarSyncRede(); }
 function toggleChecklist(clienteId,item,val){
   if(!checklists[clienteId])checklists[clienteId]={};
   checklists[clienteId][item]=val;
-  localStorage.setItem(nsKey('checklists'),JSON.stringify(checklists));
+  salvarChecklists();
 }
 function resetarChecklist(clienteId){
   if(!confirm('Zerar o checklist deste cliente para o novo mes?'))return;
   checklists[clienteId]={};
-  localStorage.setItem(nsKey('checklists'),JSON.stringify(checklists));
+  salvarChecklists();
   const i=clientes.findIndex(c=>c.id===clienteId);
   if(i>-1)verCliente(i);
 }
@@ -964,6 +992,7 @@ function salvarPendencias(){
   const abertas=pendencias.filter(p=>p.status!=='resolvida').length;
   const hdr=document.getElementById('hdr-pend');
   if(abertas>0){hdr.textContent=abertas+' pendente'+(abertas!==1?'s':'');hdr.style.display='inline-flex';}else hdr.style.display='none';
+  agendarSyncRede();
 }
 function renderPendencias(){
   const filtro=document.getElementById('pd-filtro').value;
@@ -1023,7 +1052,7 @@ function remDivida(id){
   dividas=dividas.filter(d=>d.id!==id);
   salvarDividas();renderDividas();
 }
-function salvarDividas(){ localStorage.setItem(nsKey('guias'), JSON.stringify(dividas)); }
+function salvarDividas(){ localStorage.setItem(nsKey('guias'), JSON.stringify(dividas)); agendarSyncRede(); }
 function mudarStatusDivida(id,status){
   const d=dividas.find(x=>x.id===id); if(!d) return;
   d.status=status; salvarDividas(); renderLembretes();
@@ -1755,6 +1784,7 @@ function salvarFrases(){
   localStorage.setItem(nsKey('frases'),JSON.stringify(frases));
   const n=frases.length;const hdr=document.getElementById('hdr-frases');
   if(n>0){hdr.textContent=n+' frase'+(n!==1?'s':'');hdr.style.display='inline-flex';}else hdr.style.display='none';
+  agendarSyncRede();
 }
 
 function renderFrases(){
@@ -2680,7 +2710,7 @@ function renderWkList(){
 // ──────────────────────────────────────
 // CONFIGURAÇÕES — API keys opcionais (uso futuro)
 // ──────────────────────────────────────
-function abrirConfig(){ renderApiKeys(); document.getElementById('modal-config').classList.add('open'); }
+function abrirConfig(){ renderApiKeys(); renderConfigRedeUI(); document.getElementById('modal-config').classList.add('open'); }
 function fecharConfig(){ document.getElementById('modal-config').classList.remove('open'); }
 function renderApiKeys(){
   const el = document.getElementById('apikey-list');
@@ -2745,7 +2775,7 @@ function importarBackup(file){
       salvarFrases();renderFrases();
       salvarPendencias();renderPendencias();
       salvarDividas();renderDividas();
-      localStorage.setItem(nsKey('checklists'),JSON.stringify(checklists));
+      salvarChecklists();
       localStorage.setItem(nsKey('apikeys'),JSON.stringify(apikeys));
       atualizarModoIA();
       renderApiKeys();
@@ -2753,6 +2783,165 @@ function importarBackup(file){
     }catch(err){ alert('Erro ao ler o backup: '+err.message); }
   };
   reader.readAsText(file);
+}
+
+// ──────────────────────────────────────
+// REDE DO ESCRITÓRIO — sincronização via pasta compartilhada
+// ──────────────────────────────────────
+function statusRede(tipo, msg){
+  const el = document.getElementById('rede-status');
+  if(!el) return;
+  el.textContent = (tipo==='ok'?'🟢 ':tipo==='err'?'🔴 ':'⏳ ') + msg;
+  el.className = 'status ' + (tipo==='ok'?'s-ok':tipo==='err'?'s-err':'s-info');
+  el.style.display = 'flex';
+}
+
+function renderConfigRedeUI(){
+  const semSuporte = document.getElementById('rede-sem-suporte');
+  const area = document.getElementById('rede-config-area');
+  if(!semSuporte || !area) return;
+  if(!window.redeAPI){ semSuporte.style.display='block'; area.style.display='none'; return; }
+  semSuporte.style.display='none'; area.style.display='block';
+  document.getElementById('rede-ativo').checked = !!redeConfig.ativo;
+  document.getElementById('rede-pasta').value = redeConfig.pasta || '';
+  document.getElementById('rede-meu-nome').value = redeConfig.meuNome || '';
+  if(redeConfig.ativo && redeConfig.pasta) statusRede('ok','Sincronizando com "'+redeConfig.pasta+'"');
+  else statusRede('info','Rede desativada — dados só neste computador.');
+}
+
+function carregarConfigRede(){
+  try{ redeConfig = JSON.parse(localStorage.getItem(nsKey('rede_config'))||'null') || { ativo:false, pasta:'', meuNome:'' }; }
+  catch(e){ redeConfig = { ativo:false, pasta:'', meuNome:'' }; }
+  redeUltimoAtualizadoEmConhecido = '';
+  redeUltimoMTimeConhecido = 0;
+}
+function persistirConfigRede(){ localStorage.setItem(nsKey('rede_config'), JSON.stringify(redeConfig)); }
+function salvarConfigRede(){
+  redeConfig.meuNome = document.getElementById('rede-meu-nome').value.trim();
+  persistirConfigRede();
+}
+
+async function escolherPastaRede(){
+  if(!window.redeAPI) return;
+  const pasta = await window.redeAPI.escolherPasta();
+  if(!pasta) return;
+  redeConfig.pasta = pasta;
+  document.getElementById('rede-pasta').value = pasta;
+  persistirConfigRede();
+  if(redeConfig.ativo) await conectarRede();
+}
+
+async function toggleRedeAtivo(ativo){
+  if(!window.redeAPI){ document.getElementById('rede-ativo').checked=false; return; }
+  if(ativo && !redeConfig.pasta){
+    alert('Escolha a pasta de rede antes de ativar.');
+    document.getElementById('rede-ativo').checked=false;
+    return;
+  }
+  redeConfig.ativo = ativo;
+  persistirConfigRede();
+  if(ativo){ await conectarRede(); }
+  else { pararRedeSync(); statusRede('info','Rede desativada — dados só neste computador.'); }
+}
+
+// Decide, na primeira conexão com uma pasta, se publica os dados locais ou adota os dados já existentes na rede.
+async function conectarRede(){
+  if(!window.redeAPI || !redeConfig.pasta) return;
+  statusRede('info','Conectando...');
+  const info = await window.redeAPI.stat(redeConfig.pasta);
+  if(!info.existe){
+    await escreverDadosNaRede();
+  }else{
+    const leitura = await window.redeAPI.ler(redeConfig.pasta);
+    if(!leitura.ok){ statusRede('err','Não foi possível acessar a pasta: '+leitura.erro); redeConfig.ativo=false; persistirConfigRede(); document.getElementById('rede-ativo').checked=false; return; }
+    let pacote; try{ pacote = JSON.parse(leitura.conteudo); }catch(e){ pacote=null; }
+    const remotoTemDados = pacote && ((pacote.clientes||[]).length || (pacote.pendencias||[]).length || (pacote.guias||[]).length);
+    const localTemDados = clientes.length || pendencias.length || dividas.length;
+    if(remotoTemDados && !localTemDados){
+      aplicarPacoteRede(pacote, info.mtimeMs);
+      renderClientes();renderFrases();renderPendencias();renderDividas();renderLembretes();
+    }else if(remotoTemDados && localTemDados){
+      const usarRemoto = confirm('Já existem dados nessa pasta de rede ('+(pacote.clientes||[]).length+' cliente(s)).\n\nClique OK para CARREGAR os dados da rede (substitui os deste computador).\nClique Cancelar para ENVIAR os dados deste computador pra rede (substitui os de lá).');
+      if(usarRemoto){ aplicarPacoteRede(pacote, info.mtimeMs); renderClientes();renderFrases();renderPendencias();renderDividas();renderLembretes(); }
+      else { await escreverDadosNaRede(); }
+    }else{
+      await escreverDadosNaRede();
+    }
+  }
+  iniciarRedeSync();
+  renderConfigRedeUI();
+}
+
+// Usado ao abrir o app/trocar de contabilidade: adota o estado mais recente da rede antes de qualquer gravação.
+async function puxarDadosDaRedeNoCarregamento(){
+  try{
+    const info = await window.redeAPI.stat(redeConfig.pasta);
+    if(!info.existe) return;
+    const leitura = await window.redeAPI.ler(redeConfig.pasta);
+    if(!leitura.ok) return;
+    const pacote = JSON.parse(leitura.conteudo);
+    aplicarPacoteRede(pacote, info.mtimeMs);
+  }catch(e){ /* mantem dados locais em cache se a rede estiver indisponivel ao abrir */ }
+}
+
+function aplicarPacoteRede(pacote, mtimeMs){
+  clientes = pacote.clientes||[];
+  frases = (pacote.frases&&pacote.frases.length)?pacote.frases:frasesPadrao();
+  pendencias = pacote.pendencias||[];
+  dividas = pacote.guias||[];
+  checklists = pacote.checklists||{};
+  redeUltimoAtualizadoEmConhecido = pacote.atualizadoEm||'';
+  redeUltimoMTimeConhecido = mtimeMs||Date.now();
+  localStorage.setItem(nsKey('clientes'),JSON.stringify(clientes));
+  localStorage.setItem(nsKey('frases'),JSON.stringify(frases));
+  localStorage.setItem(nsKey('pendencias'),JSON.stringify(pendencias));
+  localStorage.setItem(nsKey('guias'),JSON.stringify(dividas));
+  localStorage.setItem(nsKey('checklists'),JSON.stringify(checklists));
+}
+
+function iniciarRedeSync(){
+  pararRedeSync();
+  redePollTimer = setInterval(lerDadosDaRedeSeMudou, 4000);
+}
+function pararRedeSync(){
+  if(redePollTimer){ clearInterval(redePollTimer); redePollTimer=null; }
+  if(redeSyncTimer){ clearTimeout(redeSyncTimer); redeSyncTimer=null; }
+}
+
+function agendarSyncRede(forcarAgora){
+  if(!redeConfig.ativo || !window.redeAPI || !redeConfig.pasta) return;
+  if(redeSyncTimer){ clearTimeout(redeSyncTimer); redeSyncTimer=null; }
+  if(forcarAgora){ escreverDadosNaRede(); return; }
+  redeSyncTimer = setTimeout(escreverDadosNaRede, 900);
+}
+
+async function escreverDadosNaRede(){
+  if(!redeConfig.ativo || !window.redeAPI || !redeConfig.pasta) return;
+  const agora = new Date().toISOString();
+  const pacote = { versao:1, atualizadoEm:agora, atualizadoPor:redeConfig.meuNome||'', clientes, frases, pendencias, guias:dividas, checklists };
+  const res = await window.redeAPI.escrever(redeConfig.pasta, JSON.stringify(pacote));
+  if(!res.ok){ statusRede('err','Falha ao salvar na rede: '+res.erro); return; }
+  redeUltimoAtualizadoEmConhecido = agora;
+  const info = await window.redeAPI.stat(redeConfig.pasta);
+  redeUltimoMTimeConhecido = info.mtimeMs||Date.now();
+  statusRede('ok','Sincronizado com a rede.');
+}
+
+async function lerDadosDaRedeSeMudou(){
+  if(!redeConfig.ativo || !window.redeAPI || !redeConfig.pasta) return;
+  const info = await window.redeAPI.stat(redeConfig.pasta);
+  if(!info.existe || info.mtimeMs<=redeUltimoMTimeConhecido) return;
+  // evita interromper o usuario no meio de uma edicao
+  const ae = document.activeElement;
+  if(ae && ['INPUT','SELECT','TEXTAREA'].includes(ae.tagName)) return;
+  if(document.querySelector('.modal-bg.open:not(#modal-config):not(#modal-wk)')) return;
+  const leitura = await window.redeAPI.ler(redeConfig.pasta);
+  if(!leitura.ok){ statusRede('err','Falha ao ler dados da rede: '+leitura.erro); return; }
+  let pacote; try{ pacote = JSON.parse(leitura.conteudo); }catch(e){ statusRede('err','Dados de rede inválidos.'); return; }
+  if(pacote.atualizadoEm === redeUltimoAtualizadoEmConhecido){ redeUltimoMTimeConhecido = info.mtimeMs; return; }
+  aplicarPacoteRede(pacote, info.mtimeMs);
+  renderClientes(); renderFrases(); renderPendencias(); renderDividas(); renderLembretes();
+  statusRede('ok','Atualizado por outro computador'+(pacote.atualizadoPor?(' ("'+pacote.atualizadoPor+'")'):'')+'.');
 }
 
 // ──────────────────────────────────────
@@ -2908,11 +3097,19 @@ async function carregarDadosDaContabilidade(){
   ultimoNomeArquivo = '';
   resetColMap();
 
+  carregarConfigRede();
+  pararRedeSync();
+  if(redeConfig.ativo && window.redeAPI && redeConfig.pasta){
+    await puxarDadosDaRedeNoCarregamento();
+  }
+
   renderClientes(); salvarClientes();
   renderFrases(); salvarFrases();
   renderPendencias(); salvarPendencias();
   renderDividas();
   atualizarModoIA();
+  renderConfigRedeUI();
+  if(redeConfig.ativo && window.redeAPI && redeConfig.pasta) iniciarRedeSync();
   await carregarPlanilhaAtiva();
 }
 
